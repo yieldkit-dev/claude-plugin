@@ -27,6 +27,54 @@ Phone app  ── session token ──▶  api.yieldkit.dev /v1/me/*   (offers, 
 - **Offers come from the phone.** Call `GET /v1/me/offers` from the device, not the server: surveys are matched to the requester's IP.
 - **Test mode is the default while building.** No money moves; webhooks still fire. Test and live never mix (users, events, webhook endpoints, secrets are all per mode).
 
+## Native packages: ALL of them, in the FIRST build
+
+A native package only reaches phones with a new store build and review; JavaScript ships over the air in minutes. So every native package any step of this skill uses (or the app might use in the next six months) goes in before the first build, even ones no screen uses yet. Never add a native package mid-build-order.
+
+**Install all of these in one command** (`npx expo install` picks versions matching the Expo SDK):
+
+```
+npx expo install expo-updates expo-dev-client expo-router react-native-screens react-native-safe-area-context expo-linking expo-constants expo-status-bar expo-splash-screen expo-system-ui expo-web-browser expo-secure-store @react-native-community/datetimepicker expo-store-review expo-haptics react-native-reanimated react-native-worklets react-native-gesture-handler react-native-svg expo-symbols @expo/vector-icons expo-font expo-linear-gradient expo-blur expo-image lottie-react-native
+```
+
+| Package | Used for |
+| --- | --- |
+| `expo-updates` | Over-the-air updates. Must be in the very first build or OTA never works for that install. |
+| `expo-dev-client` | Development builds on a device. |
+| `expo-router`, `react-native-screens`, `react-native-safe-area-context` | Navigation, tabs, native sheets, safe areas. |
+| `expo-linking` (+ a `scheme` in app config) | The `return_url` deep link (`<scheme>://surveys`). Pick the scheme now; changing it strands old installs. |
+| `expo-constants`, `expo-status-bar` | Config, status bar style per theme. |
+| `expo-splash-screen`, `expo-system-ui` | Branded splash; root background color in dark mode (no white flash). |
+| `expo-web-browser` | Opening surveys (`openBrowserAsync`) and closing them (`dismissBrowser`). |
+| `expo-secure-store` | Sign-in token in the keychain. |
+| `@react-native-community/datetimepicker` | The onboarding birth-date picker. |
+| `expo-store-review` | The review prompt after the onboarding reward. |
+| `expo-haptics` | Taps, pull to refresh, money landing. |
+| `react-native-reanimated`, `react-native-worklets` | Balance count-up, reward moments, skeleton pulse, onboarding slides. |
+| `react-native-gesture-handler` | Pressable feedback, swipes, sheets. |
+| `react-native-svg` | Progress ring/bar to the cash-out minimum, custom icons, illustrations. |
+| `expo-symbols`, `@expo/vector-icons` | SF Symbols on iOS; Material icons on Android (SF Symbols don't render there). |
+| `expo-font` | The app's own typeface (embed it via the config plugin). |
+| `expo-linear-gradient`, `expo-blur` | Skeleton shimmer, tab bar and header blur. |
+| `expo-image` | Fast cached images (avatars, illustrations, payout method logos). |
+| `lottie-react-native` | Richer reward / empty-state animations. |
+
+**Also in the first build if the app will ever use them** (decide now, ask the person):
+
+| Package | When |
+| --- | --- |
+| `expo-apple-authentication` | Any social sign-in on iOS (Apple requires Sign in with Apple alongside it). |
+| `expo-auth-session`, `expo-crypto` | Google or other OAuth sign-in. |
+| `expo-tracking-transparency` | Ads + an attribution SDK: ask before that SDK starts. |
+| `react-native-appsflyer` (or Adjust) | Attribution for paid installs. |
+| `posthog-react-native` + `expo-file-system expo-application expo-device expo-localization` | Product analytics. |
+| `expo-notifications` | Push. Adds the push entitlement: builds fail to sign until the provisioning profile has push. Leave it out if push is not planned. |
+
+**How to apply it:**
+1. Compare `package.json` with both tables. List what's missing, install all of it in ONE `npx expo install`, add any config plugins those packages need to app config (`expo-router`, `expo-font` with the font files, `expo-splash-screen`, `expo-secure-store`, `expo-web-browser`, `expo-build-properties` if needed), then make ONE new build. Tell the person plainly: "this needs one new build; after that, everything ships over the air."
+2. Traps: config plugins can add entitlements you didn't ask for (Clerk's Expo plugin turns on Sign in with Apple; set `["@clerk/expo", { "appleSignIn": false }]` if unused, or iOS signing fails). Bump `runtimeVersion` only together with a new native build, or OTA updates reach nobody.
+3. If later work needs a native package not on these lists, stop and tell the person it needs a new build before writing code that depends on it. Never quietly ship JS that imports a native module the installed build lacks: it crashes.
+
 ## Build order
 
 Do these in order and verify each before the next.
@@ -34,7 +82,7 @@ Do these in order and verify each before the next.
 1. **Probe the loop with curl** using the test key and a throwaway `external_user_id`: `POST /v1/users` → `POST /v1/test/completions` (`hold_hours: 0`) → `POST /v1/users/{id}/sessions` → `GET /v1/me` → `POST /v1/me/payouts` → `POST /v1/test/payouts/{id}/settle` (`approve`, then `paid`). Seeing real responses first prevents most wrong guesses.
 2. **Server: config guard.** Refuse to boot if a live Yieldkit key is paired with a dev auth or dev database (or the reverse). Mixed environments are the most expensive bug in this kind of app.
 3. **Server: users and sessions.** On sign-up and sign-in, `POST /v1/users` (idempotent; send a `profile` when you have one). Expose one authenticated endpoint that returns `{ token, expires_at }` from `POST /v1/users/{id}/sessions`.
-4. **Server: profile is a patch.** Surveys are targeted by `profile`. Usually the app collects it (step 8), but if the server already knows answers, send them on `POST /v1/users`: fields you send are set, `null` removes one, the rest are kept. Never send a whole object to "reset" it.
+4. **Server: profile is a patch.** Surveys are targeted by `profile`. Usually the app collects it (step 9), but if the server already knows answers, send them on `POST /v1/users`: fields you send are set, `null` removes one, the rest are kept. Never send a whole object to "reset" it.
 5. **Server: webhooks.** One route, e.g. `POST /webhooks/yieldkit`:
    - verify with the `standardwebhooks` package against the **raw body string** (before JSON parsing) and the request headers; reject failures with 400
    - ignore events whose `livemode` doesn't match the server's key
@@ -42,18 +90,19 @@ Do these in order and verify each before the next.
    - handle `bonus.credited` like `completion.credited` (it is already available)
    - apply `data.balance` only if its `sequence` is higher than the last one stored for that user (events can arrive out of order; never order by `created`)
    - return 2xx within 10 seconds; do slow work afterwards
-6. **App: session handling.** Keep the token in memory. Refresh when missing, when `expires_at` is under 2 minutes away, or on 401 `invalid_session` (then retry once).
-7. **App: the look, before the screens.** Follow https://yieldkit.dev/docs/build/design. Ask the person for the app's personality, accent color and typeface; make one theme file (light + dark, type scale, spacing, radii) and use nothing outside it. Rules for every screen below: real tab icons (SF Symbols via `expo-symbols` on iOS, Material on Android), no emoji icons, skeleton loading shaped like the content on first load and old data kept while refreshing, buttons show their own spinner, light haptics on taps (`expo-haptics`), money changes animate (`react-native-reanimated`), empty/error states say what to do next, Reduce Motion + dark mode + large text respected. After each screen, screenshot it and fix anything plain.
-8. **App: onboarding mini survey.** Right after sign-up, before the Earn screen, built as a quiz (one question fills the screen, big answer buttons, a progress bar, slide to the next on tap), ask the profile one question per screen, in `onboarding.questions` order from `GET /v1/me`: `date_of_birth`, `gender`, `zip`, `ethnicity`, `education`, `employment`, `income`, `kids`. Show progress ("3 of 8") and the reward up front ("Answer 8 quick questions, earn 5¢": use `onboarding.reward_cents`, never hard-code it). Save each answer as it's given with `PATCH /v1/me/profile {"<field>": <answer>}` so quitting halfway loses nothing, and resume at `onboarding.remaining[0]`.
+6. **App: native packages, before any app code.** Apply "Native packages: ALL of them" above: install everything missing in one go and make one new build. Every later step assumes these exist.
+7. **App: session handling.** Keep the token in memory. Refresh when missing, when `expires_at` is under 2 minutes away, or on 401 `invalid_session` (then retry once).
+8. **App: the look, before the screens.** Follow https://yieldkit.dev/docs/build/design. Ask the person for the app's personality, accent color and typeface; make one theme file (light + dark, type scale, spacing, radii) and use nothing outside it. Rules for every screen below: real tab icons (SF Symbols via `expo-symbols` on iOS, Material on Android), no emoji icons, skeleton loading shaped like the content on first load and old data kept while refreshing, buttons show their own spinner, light haptics on taps (`expo-haptics`), money changes animate (`react-native-reanimated`), empty/error states say what to do next, Reduce Motion + dark mode + large text respected. After each screen, screenshot it and fix anything plain.
+9. **App: onboarding mini survey.** Right after sign-up, before the Earn screen, built as a quiz (one question fills the screen, big answer buttons, a progress bar, slide to the next on tap), ask the profile one question per screen, in `onboarding.questions` order from `GET /v1/me`: `date_of_birth`, `gender`, `zip`, `ethnicity`, `education`, `employment`, `income`, `kids`. Show progress ("3 of 8") and the reward up front ("Answer 8 quick questions, earn 5¢": use `onboarding.reward_cents`, never hard-code it). Save each answer as it's given with `PATCH /v1/me/profile {"<field>": <answer>}` so quitting halfway loses nothing, and resume at `onboarding.remaining[0]`.
    - Inputs: birth date as a date picker (18+; if `onboarding.underage`, say surveys are for adults and stop); gender `male`/`female`; ZIP numeric keypad, 5 digits; `ethnicity` multi-select (`white`, `black`, `hispanic`, `asian`, `native`, `pacific`, `other`) and `income` single-select, both with a "Prefer not to say" option (`prefer_not_to_say`, on its own); `education`, `employment` single-select; `kids` multi-select (`none` on its own, `under_6`, `6_12`, `13_17`). Use the exact values from the `Profile` schema; show friendly labels.
    - One tap per answer on choice questions (advance on tap), a Back button, a large tappable target, the keyboard avoided on text fields. Skipping a question is allowed but means no reward.
    - When the response has `onboarding.rewarded: true`, show the reward moment: "+5¢" and the balance, then continue to the Earn screen. Yieldkit credits it automatically, once, available right away (ledger kind `bonus`, webhook `bonus.credited`). It's paid from the app's revenue share.
    - **Then ask for an App Store / Play review**, right after the reward moment: `expo-store-review`'s `StoreReview.requestReview()` when `await StoreReview.hasAction()` (native `SKStoreReviewController` / Play In-App Review). Ask once per install (store a flag). The reward must never depend on the review, and the review prompt must never mention money: it comes after the reward, unconditionally. The OS may choose not to show it; never build a fallback screen that nags.
-9. **App: Earn screen.** `GET /v1/me` for the balance (`available_cents` as the hero, counting up with a haptic when it changes; `pending_cents` as "on the way"; a progress bar to `cashout.minimum_cents`) and `GET /v1/me/offers` for the list. Offers have no titles: lead each row with the reward, large, then the minutes, never "Survey" on every row; make the best-paying one stand out; the whole row is pressable. Every credit gets a small "+$0.75" moment with a success haptic. Format whole cents as dollars. Skip offers whose `kind` isn't one you support.
-10. **App: taking a survey.** Open `offer.url` in a plain in-app browser: `expo-web-browser`'s `openBrowserAsync(url)` (SFSafariViewController / Custom Tabs). **Not** `openAuthSessionAsync`: on iOS that is the sign-in browser and shows "<App> Wants to Use yieldkit.dev to Sign In" before every survey. Set the end page's button once with `PATCH /v1/app {"return_url": "<scheme>://surveys"}` (per app, shared by test and live; use the literal production scheme, not a dev-client URL). Add a route for that deep link that calls `WebBrowser.dismissBrowser()` and lands on the Earn screen. When the browser closes, refresh; the credit can take up to ~5 minutes, so show "Checking for your reward" and refresh again after 30s and 2min.
-11. **App: history.** `GET /v1/me/ledger`, newest first, paged with `starting_after` = last id while `has_more`. Kinds: `earn`, `bonus` (onboarding reward), `reversal`, `payout`, `payout_refund`, `adjustment`.
-12. **App: cash out.** Build the screen from `GET /v1/me` → `cashout.methods` and `cashout.minimum_cents`; never hard-code either. Below the minimum, show progress ("$3.60 to go", a bar) instead of a form or a greyed-out button. `POST /v1/me/payouts {method, receiver, amount_cents}`. Show `error.message` on failure. Statuses: `review` (first cashouts are checked by a person), `queued`, `sent`, `paid`, and `failed` / `returned` / `cancelled` (money is back in the balance).
-13. **Register the webhook** once the server has a public https URL: `POST /v1/webhook_endpoints {"url": ...}` with the test key. The `secret` (`whsec_...`) is shown once: store it as a server secret immediately. Fire `POST /v1/test/completions` and confirm the event was stored.
+10. **App: Earn screen.** `GET /v1/me` for the balance (`available_cents` as the hero, counting up with a haptic when it changes; `pending_cents` as "on the way"; a progress bar to `cashout.minimum_cents`) and `GET /v1/me/offers` for the list. Offers have no titles: lead each row with the reward, large, then the minutes, never "Survey" on every row; make the best-paying one stand out; the whole row is pressable. Every credit gets a small "+$0.75" moment with a success haptic. Format whole cents as dollars. Skip offers whose `kind` isn't one you support.
+11. **App: taking a survey.** Open `offer.url` in a plain in-app browser: `expo-web-browser`'s `openBrowserAsync(url)` (SFSafariViewController / Custom Tabs). **Not** `openAuthSessionAsync`: on iOS that is the sign-in browser and shows "<App> Wants to Use yieldkit.dev to Sign In" before every survey. Set the end page's button once with `PATCH /v1/app {"return_url": "<scheme>://surveys"}` (per app, shared by test and live; use the literal production scheme, not a dev-client URL). Add a route for that deep link that calls `WebBrowser.dismissBrowser()` and lands on the Earn screen. When the browser closes, refresh; the credit can take up to ~5 minutes, so show "Checking for your reward" and refresh again after 30s and 2min.
+12. **App: history.** `GET /v1/me/ledger`, newest first, paged with `starting_after` = last id while `has_more`. Kinds: `earn`, `bonus` (onboarding reward), `reversal`, `payout`, `payout_refund`, `adjustment`.
+13. **App: cash out.** Build the screen from `GET /v1/me` → `cashout.methods` and `cashout.minimum_cents`; never hard-code either. Below the minimum, show progress ("$3.60 to go", a bar) instead of a form or a greyed-out button. `POST /v1/me/payouts {method, receiver, amount_cents}`. Show `error.message` on failure. Statuses: `review` (first cashouts are checked by a person), `queued`, `sent`, `paid`, and `failed` / `returned` / `cancelled` (money is back in the balance).
+14. **Register the webhook** once the server has a public https URL: `POST /v1/webhook_endpoints {"url": ...}` with the test key. The `secret` (`whsec_...`) is shown once: store it as a server secret immediately. Fire `POST /v1/test/completions` and confirm the event was stored.
 
 ## Test mode, end to end
 
