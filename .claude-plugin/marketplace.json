@@ -1,0 +1,12 @@
+{
+  "name": "yieldkit",
+  "owner": { "name": "Yieldkit", "url": "https://yieldkit.dev" },
+  "metadata": { "description": "Yieldkit for Claude Code: add paid surveys, balances and cash-outs to your app." },
+  "plugins": [
+    {
+      "name": "yieldkit",
+      "source": "./plugins/yieldkit",
+      "description": "Teaches Claude Code to build a Yieldkit integration: users, sessions, offers, balance, cash-outs, webhooks, test mode and going live."
+    }
+  ]
+}
