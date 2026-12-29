@@ -4,14 +4,21 @@ A Claude Code plugin that teaches your agent to build a [Yieldkit](https://yield
 
 ## Install
 
-In Claude Code:
+In any terminal (works with the VS Code and JetBrains extensions too):
 
-```
-/plugin marketplace add yieldkit-dev/claude-plugin
-/plugin install yieldkit@yieldkit
+```bash
+claude plugin marketplace add yieldkit-dev/claude-plugin
+claude plugin install yieldkit@yieldkit
 ```
 
-To get updates automatically, open `/plugin`, go to **Marketplaces**, select **yieldkit** and turn on auto-update.
+Start a new Claude Code session after installing. To update later:
+
+```bash
+claude plugin marketplace update yieldkit
+claude plugin update yieldkit@yieldkit
+```
+
+In the Claude Code terminal app, the same thing works as `/plugin marketplace add …` and `/plugin install …`.
 
 Then ask Claude Code to add Yieldkit to your app. The skill loads on its own whenever the work touches Yieldkit.
 
