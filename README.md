@@ -7,7 +7,7 @@ A Claude Code plugin that teaches your agent to build a [Yieldkit](https://yield
 In Claude Code:
 
 ```
-/plugin marketplace add localist-app/yieldkit-claude-plugin
+/plugin marketplace add yieldkit-dev/claude-plugin
 /plugin install yieldkit@yieldkit
 ```
 
