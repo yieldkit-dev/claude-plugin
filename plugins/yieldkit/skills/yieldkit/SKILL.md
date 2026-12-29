@@ -29,6 +29,8 @@ Phone app  ── session token ──▶  api.yieldkit.dev /v1/me/*   (offers, 
 
 ## Native packages: ALL of them, in the FIRST build
 
+Same list, explained for people: https://yieldkit.dev/docs/build/native-packages. Every prompt or step you give the person that touches the app must assume these are installed; if they aren't, install them first.
+
 A native package only reaches phones with a new store build and review; JavaScript ships over the air in minutes. So every native package any step of this skill uses (or the app might use in the next six months) goes in before the first build, even ones no screen uses yet. Never add a native package mid-build-order.
 
 **Install all of these in one command** (`npx expo install` picks versions matching the Expo SDK):
