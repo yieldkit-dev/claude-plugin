@@ -9,7 +9,7 @@ Latest copy of this skill: https://yieldkit.dev/skill/SKILL.md
 
 Yieldkit pays an app's users for taking surveys inside the app, and pays the app a share of revenue. Yieldkit holds every balance, holds new earnings until they clear, and pays cashouts (PayPal, Venmo). The app never stores money as a source of truth.
 
-**Before writing Yieldkit code, fetch https://yieldkit.dev/llms-full.txt** (every docs page in one file: modes, money, webhooks, paging, every error code). For exact request and response shapes use https://api.yieldkit.dev/openapi.json. Its `info.version` is the date of the latest change; if it is newer than what this project was built against, read https://yieldkit.dev/docs/changelog before touching code.
+**Before writing Yieldkit code, fetch https://yieldkit.dev/llms-full.txt** (every docs page in one file: modes, money, webhooks, paging, every error code). For exact request and response shapes use https://api.yieldkit.dev/openapi.json. Its `info.version` is the date of the latest change; if it is newer than what this project was built against, read https://yieldkit.dev/docs/reference/changelog before touching code (the same entries are at the end of llms-full.txt).
 
 ## Shape of every integration
 
@@ -18,7 +18,7 @@ Phone app  ── session token ──▶  api.yieldkit.dev /v1/me/*   (offers, 
    │
    └─ your auth ──▶  Your server  ── secret key ──▶  api.yieldkit.dev /v1/users/*  (create user, open session)
                          ▲
-                         └── signed webhooks (completion.*, payout.*, user.*)
+                         └── signed webhooks (completion.*, bonus.*, payout.*, user.*)
 ```
 
 - **Secret keys** (`sk_test_...`, `sk_live_...`) live only on the server. Never in the app bundle, never in `EXPO_PUBLIC_*` or any client env.
@@ -34,19 +34,25 @@ Do these in order and verify each before the next.
 1. **Probe the loop with curl** using the test key and a throwaway `external_user_id`: `POST /v1/users` → `POST /v1/test/completions` (`hold_hours: 0`) → `POST /v1/users/{id}/sessions` → `GET /v1/me` → `POST /v1/me/payouts` → `POST /v1/test/payouts/{id}/settle` (`approve`, then `paid`). Seeing real responses first prevents most wrong guesses.
 2. **Server: config guard.** Refuse to boot if a live Yieldkit key is paired with a dev auth or dev database (or the reverse). Mixed environments are the most expensive bug in this kind of app.
 3. **Server: users and sessions.** On sign-up and sign-in, `POST /v1/users` (idempotent; send a `profile` when you have one). Expose one authenticated endpoint that returns `{ token, expires_at }` from `POST /v1/users/{id}/sessions`.
-4. **Server: profile.** Surveys are targeted by `profile` (`date_of_birth` YYYY-MM-DD, `gender`, `zip`, then optional `education`, `employment`, `income`, `kids`, `ethnicity`). Collect at least birth date, gender and ZIP right after sign-up; every field skippable; people must be 18+.
+4. **Server: profile is a patch.** Surveys are targeted by `profile`. Usually the app collects it (step 7), but if the server already knows answers, send them on `POST /v1/users`: fields you send are set, `null` removes one, the rest are kept. Never send a whole object to "reset" it.
 5. **Server: webhooks.** One route, e.g. `POST /webhooks/yieldkit`:
    - verify with the `standardwebhooks` package against the **raw body string** (before JSON parsing) and the request headers; reject failures with 400
    - ignore events whose `livemode` doesn't match the server's key
    - insert-or-ignore on the event `id` (events can repeat)
+   - handle `bonus.credited` like `completion.credited` (it is already available)
    - apply `data.balance` only if its `sequence` is higher than the last one stored for that user (events can arrive out of order; never order by `created`)
    - return 2xx within 10 seconds; do slow work afterwards
 6. **App: session handling.** Keep the token in memory. Refresh when missing, when `expires_at` is under 2 minutes away, or on 401 `invalid_session` (then retry once).
-7. **App: Earn screen.** `GET /v1/me` for the balance (`available_cents` large, `pending_cents` as "on the way") and `GET /v1/me/offers` for the list. Format whole cents as dollars. Skip offers whose `kind` isn't one you support.
-8. **App: taking a survey.** Open `offer.url` in an in-app browser (`expo-web-browser`'s `openAuthSessionAsync(url, "<scheme>://surveys")`, or `SFSafariViewController` / Custom Tabs). Set the end page's button once with `PATCH /v1/app {"return_url": "<scheme>://surveys"}` (per app, shared by test and live; use the literal production scheme, not a dev-client URL). Add a route for that deep link that lands on the Earn screen. When the browser closes, refresh; the credit can take up to ~5 minutes, so show "Checking for your reward" and refresh again after 30s and 2min.
-9. **App: history.** `GET /v1/me/ledger`, newest first, paged with `starting_after` = last id while `has_more`. Kinds: `earn`, `reversal`, `payout`, `payout_refund`, `adjustment`.
-10. **App: cash out.** Build the screen from `GET /v1/me` → `cashout.methods` and `cashout.minimum_cents`; never hard-code either. Below the minimum, show progress instead of a form. `POST /v1/me/payouts {method, receiver, amount_cents}`. Show `error.message` on failure. Statuses: `review` (first cashouts are checked by a person), `queued`, `sent`, `paid`, and `failed` / `returned` / `cancelled` (money is back in the balance).
-11. **Register the webhook** once the server has a public https URL: `POST /v1/webhook_endpoints {"url": ...}` with the test key. The `secret` (`whsec_...`) is shown once: store it as a server secret immediately. Fire `POST /v1/test/completions` and confirm the event was stored.
+7. **App: onboarding mini survey.** Right after sign-up, before the Earn screen, ask the profile one question per screen, in `onboarding.questions` order from `GET /v1/me`: `date_of_birth`, `gender`, `zip`, `ethnicity`, `education`, `employment`, `income`, `kids`. Show progress ("3 of 8") and the reward up front ("Answer 8 quick questions, earn 5¢": use `onboarding.reward_cents`, never hard-code it). Save each answer as it's given with `PATCH /v1/me/profile {"<field>": <answer>}` so quitting halfway loses nothing, and resume at `onboarding.remaining[0]`.
+   - Inputs: birth date as a date picker (18+; if `onboarding.underage`, say surveys are for adults and stop); gender `male`/`female`; ZIP numeric keypad, 5 digits; `ethnicity` multi-select (`white`, `black`, `hispanic`, `asian`, `native`, `pacific`, `other`) and `income` single-select, both with a "Prefer not to say" option (`prefer_not_to_say`, on its own); `education`, `employment` single-select; `kids` multi-select (`none` on its own, `under_6`, `6_12`, `13_17`). Use the exact values from the `Profile` schema; show friendly labels.
+   - One tap per answer on choice questions (advance on tap), a Back button, a large tappable target, the keyboard avoided on text fields. Skipping a question is allowed but means no reward.
+   - When the response has `onboarding.rewarded: true`, show the reward moment: "+5¢" and the balance, then continue to the Earn screen. Yieldkit credits it automatically, once, available right away (ledger kind `bonus`, webhook `bonus.credited`). It's paid from the app's revenue share.
+   - **Then ask for an App Store / Play review**, right after the reward moment: `expo-store-review`'s `StoreReview.requestReview()` when `await StoreReview.hasAction()` (native `SKStoreReviewController` / Play In-App Review). Ask once per install (store a flag). The reward must never depend on the review, and the review prompt must never mention money: it comes after the reward, unconditionally. The OS may choose not to show it; never build a fallback screen that nags.
+8. **App: Earn screen.** `GET /v1/me` for the balance (`available_cents` large, `pending_cents` as "on the way") and `GET /v1/me/offers` for the list. Format whole cents as dollars. Skip offers whose `kind` isn't one you support.
+9. **App: taking a survey.** Open `offer.url` in a plain in-app browser: `expo-web-browser`'s `openBrowserAsync(url)` (SFSafariViewController / Custom Tabs). **Not** `openAuthSessionAsync`: on iOS that is the sign-in browser and shows "<App> Wants to Use yieldkit.dev to Sign In" before every survey. Set the end page's button once with `PATCH /v1/app {"return_url": "<scheme>://surveys"}` (per app, shared by test and live; use the literal production scheme, not a dev-client URL). Add a route for that deep link that calls `WebBrowser.dismissBrowser()` and lands on the Earn screen. When the browser closes, refresh; the credit can take up to ~5 minutes, so show "Checking for your reward" and refresh again after 30s and 2min.
+10. **App: history.** `GET /v1/me/ledger`, newest first, paged with `starting_after` = last id while `has_more`. Kinds: `earn`, `bonus` (onboarding reward), `reversal`, `payout`, `payout_refund`, `adjustment`.
+11. **App: cash out.** Build the screen from `GET /v1/me` → `cashout.methods` and `cashout.minimum_cents`; never hard-code either. Below the minimum, show progress instead of a form. `POST /v1/me/payouts {method, receiver, amount_cents}`. Show `error.message` on failure. Statuses: `review` (first cashouts are checked by a person), `queued`, `sent`, `paid`, and `failed` / `returned` / `cancelled` (money is back in the balance).
+12. **Register the webhook** once the server has a public https URL: `POST /v1/webhook_endpoints {"url": ...}` with the test key. The `secret` (`whsec_...`) is shown once: store it as a server secret immediately. Fire `POST /v1/test/completions` and confirm the event was stored.
 
 ## Test mode, end to end
 
@@ -57,12 +63,14 @@ Do these in order and verify each before the next.
 
 ## Going live
 
-All together, never one at a time: Yieldkit live key, production auth, production database. Then register a **second** webhook endpoint with the live key and store its secret, re-check `GET /v1/me` → `cashout.methods` with the live key, and ship. `return_url` already applies.
+Live mode is switched on per account by Yieldkit. Until then every live key and live call returns 403 `live_not_approved`: ask for it before launch day (https://yieldkit.dev/docs/launch/going-live). Set the app's name users see on the survey end page with `PATCH /v1/app {"name": "..."}` or in the dashboard.
+
+Then all together, never one at a time: Yieldkit live key, production auth, production database. Then register a **second** webhook endpoint with the live key and store its secret, re-check `GET /v1/me` → `cashout.methods` with the live key, and ship. `return_url` already applies.
 
 ## Don'ts
 
 - Don't put a secret key or webhook secret in client code or a public env var.
 - Don't mirror balances as truth: the `balance` in the latest event (by `sequence`) or `GET /v1/me` is the truth.
 - Don't parse JSON before verifying a webhook signature.
-- Don't reward people for App Store or Play reviews, ratings or installs.
-- Don't branch on error `message`; branch on `error.code`. Codes and what to do: https://yieldkit.dev/docs/errors.
+- Don't reward people for App Store or Play reviews, ratings or installs, and don't gate anything on a review.
+- Don't branch on error `message`; branch on `error.code`. Codes and what to do: https://yieldkit.dev/docs/reference/errors.

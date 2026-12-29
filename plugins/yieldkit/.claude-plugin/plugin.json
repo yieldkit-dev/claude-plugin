@@ -1,7 +1,7 @@
 {
   "name": "yieldkit",
   "description": "Build a Yieldkit integration: paid surveys inside your app, with balances, cash-outs and webhooks handled by Yieldkit.",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": { "name": "Yieldkit", "url": "https://yieldkit.dev" },
   "homepage": "https://yieldkit.dev/docs/build/claude-code",
   "repository": "https://github.com/yieldkit-dev/claude-plugin",
