@@ -125,7 +125,7 @@ Do these in order and verify each before the next.
 
 Live mode is switched on per account by Yieldkit. Until then every live key and live call returns 403 `live_not_approved`: ask for it before launch day (https://yieldkit.dev/docs/launch/going-live). Set the app's name users see on the survey end page with `PATCH /v1/app {"name": "..."}` or in the dashboard. Set `accent` the same way (`PATCH /v1/app {"accent": "#2F9E44"}`) to the theme's accent color.
 
-Before submitting, work through https://yieldkit.dev/docs/launch/store-listing (account deletion, the App Privacy answers for Yieldkit's data, a privacy-policy paragraph, 18+ age rating, review notes with a reviewer account that skips onboarding). If the app shows rewarded ads, hold back `PATCH /v1/app {"ads"}` until AdMob says the app is ready (https://yieldkit.dev/docs/build/rewards#before-ads-fill).
+For store screenshots, follow https://yieldkit.dev/docs/launch/screenshots (seed a believable test account, capture real screens, build the deck with the `app-store-screenshots` skill, honest captions). Before submitting, work through https://yieldkit.dev/docs/launch/store-listing (account deletion, the App Privacy answers for Yieldkit's data, a privacy-policy paragraph, 18+ age rating, review notes with a reviewer account that skips onboarding). If the app shows rewarded ads, hold back `PATCH /v1/app {"ads"}` until AdMob says the app is ready (https://yieldkit.dev/docs/build/rewards#before-ads-fill).
 
 Then all together, never one at a time: Yieldkit live key, production auth, production database. Then register a **second** webhook endpoint with the live key and store its secret, re-check `GET /v1/me` → `cashout.methods` with the live key, and ship. `return_url` already applies.
 
